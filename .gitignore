@@ -2,3 +2,6 @@
 .continue/
 .vscode/
 __pycache__/
+secrets/
+.env
+.gitignore

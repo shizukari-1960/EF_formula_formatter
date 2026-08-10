@@ -250,6 +250,19 @@ def _resource_requirement(product: Product, memo: dict[Product, dict[str, float]
     return memo[product]
 
 
+def _recipe_output_rate(product: Product, requested_product: Product, target_rate: float) -> float:
+    if product is requested_product:
+        return target_rate
+    if product.is_base_resource or product.base_rate is None:
+        return 0.0
+
+    output_rate = 0.0
+    for dependency, quantity in product.recipe.items():
+        dependency_rate = quantity * target_rate / product.base_rate
+        output_rate += _recipe_output_rate(dependency, requested_product, dependency_rate)
+    return output_rate
+
+
 def solve_ticket_maximizer(
     targets: Mapping[Product | str, float | None],
     supplied_resources: Mapping[Product | str, float],
@@ -268,19 +281,31 @@ def solve_ticket_maximizer(
         supply_map[product.name] = float(amount)
 
     resource_names = sorted(supply_map)
-    exchange_product = active_catalog.get("xiranite_bal")
     all_variables = [product for product, _ in resolved_targets]
-    if exchange_product is not None:
+    exchange_definitions = [
+        ("solid", active_catalog.get("xiranite_bal"), active_catalog.get("xir_gas_syn")),
+        ("liquid", active_catalog.get("xiranite_bal_l"), active_catalog.get("xir_gas_synl")),
+    ]
+    exchange_definitions = [
+        definition
+        for definition in exchange_definitions
+        if definition[1] is not None and definition[2] is not None
+    ]
+    for _, exchange_product, _ in exchange_definitions:
         all_variables.append(exchange_product)
+
+    consumption_by_type: dict[str, list[float]] = {}
+    for exchange_type, _, gas_product in exchange_definitions:
+        gas_xiranite_requirement = _resource_requirement(gas_product).get("息壤", 0.0)
+        consumption_by_type[exchange_type] = [
+            _recipe_output_rate(product, gas_product, 1.0) * gas_xiranite_requirement
+            for product, _ in resolved_targets
+        ]
 
     coefficient_rows = []
     for product in all_variables:
         requirements = _resource_requirement(product)
         coefficient_rows.append([requirements.get(resource_name, 0.0) for resource_name in resource_names])
-
-    objective = [-product.ticket for product, _ in resolved_targets]
-    if exchange_product is not None:
-        objective.append(-1e-5)
 
     constraints = []
     limits = []
@@ -290,10 +315,12 @@ def solve_ticket_maximizer(
             constraints.append(row)
             limits.append(supply_map[resource_name])
 
-    if "息壤" in resource_names:
-        xiranite_index = resource_names.index("息壤")
-        net_xiranite_row = [-coefficients[xiranite_index] for coefficients in coefficient_rows]
-        constraints.append(net_xiranite_row)
+    for exchange_index, (exchange_type, exchange_product, _) in enumerate(exchange_definitions):
+        exchange_xiranite_output = -_resource_requirement(exchange_product).get("息壤", 0.0)
+        consumption = consumption_by_type[exchange_type]
+        exchange_limit_row = [-amount for amount in consumption] + [0.0] * len(exchange_definitions)
+        exchange_limit_row[len(resolved_targets) + exchange_index] = exchange_xiranite_output
+        constraints.append(exchange_limit_row)
         limits.append(0.0)
 
     bounds = []
@@ -312,16 +339,37 @@ def solve_ticket_maximizer(
                 bound = min(bound, supply_value / coefficient)
         bounds.append((0.0, bound))
 
-    if exchange_product is not None:
+    for _, _, _ in exchange_definitions:
         bounds.append((0.0, supply_map.get("息壤氣(天然)", 0.0)))
 
     if not constraints:
         best_product = max(resolved_targets, key=lambda item: item[0].ticket)[0]
         return Product("生產組合1", 1, recipe={best_product: 1e6}, machine_name="組合求解器")
 
-    result = linprog(objective, A_ub=constraints, b_ub=limits, bounds=bounds, method="highs")
+    active_constraints = list(constraints)
+    active_limits = list(limits)
+    objective = [-product.ticket for product, _ in resolved_targets] + [0.0] * len(exchange_definitions)
+    result = linprog(objective, A_ub=active_constraints, b_ub=active_limits, bounds=bounds, method="highs")
     if not result.success:
         raise RuntimeError(f"求解失敗: {result.message}")
+
+    active_constraints.append(objective)
+    active_limits.append(result.fun + 1e-9)
+
+    for exchange_index in range(len(exchange_definitions)):
+        exchange_objective = [0.0] * len(all_variables)
+        exchange_objective[len(resolved_targets) + exchange_index] = -1.0
+        result = linprog(
+            exchange_objective,
+            A_ub=active_constraints,
+            b_ub=active_limits,
+            bounds=bounds,
+            method="highs",
+        )
+        if not result.success:
+            raise RuntimeError(f"求解失敗: {result.message}")
+        active_constraints.append(exchange_objective)
+        active_limits.append(result.fun + 1e-9)
 
     recipe = {
         product: float(rate)

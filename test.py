@@ -44,6 +44,54 @@ class RecipeApiTests(unittest.TestCase):
         self.assertIn("requirements", verification)
         self.assertIn("checks", verification)
 
+    def test_exchange_is_capped_by_each_gas_recipe_consumption(self) -> None:
+        solid_target = Product(
+            "固氣需求",
+            rate=30,
+            recipe={self.catalog["xir_gas_syn"]: 30},
+            ticket=1,
+        )
+        liquid_target = Product(
+            "液氣需求",
+            rate=30,
+            recipe={self.catalog["xir_gas_synl"]: 30},
+            ticket=1,
+        )
+
+        solution = solve_ticket_maximizer(
+            {solid_target: 30, liquid_target: 30},
+            {"xiranite": 0, "water": 1000, "xir_gas_natural": 100},
+            self.catalog,
+        )
+
+        self.assertAlmostEqual(solution.recipe[solid_target], 30)
+        self.assertAlmostEqual(solution.recipe[liquid_target], 30)
+        self.assertAlmostEqual(solution.recipe[self.catalog["xiranite_bal"]], 24)
+        self.assertAlmostEqual(solution.recipe[self.catalog["xiranite_bal_l"]], 30)
+
+    def test_natural_gas_exchange_prioritizes_solid_gas_recipe(self) -> None:
+        solid_target = Product(
+            "固氣需求",
+            rate=30,
+            recipe={self.catalog["xir_gas_syn"]: 30},
+            ticket=1,
+        )
+        liquid_target = Product(
+            "液氣需求",
+            rate=30,
+            recipe={self.catalog["xir_gas_synl"]: 30},
+            ticket=1,
+        )
+
+        solution = solve_ticket_maximizer(
+            {solid_target: 30, liquid_target: 30},
+            {"xiranite": 1000, "water": 1000, "xir_gas_natural": 36},
+            self.catalog,
+        )
+
+        self.assertAlmostEqual(solution.recipe[self.catalog["xiranite_bal"]], 24)
+        self.assertAlmostEqual(solution.recipe[self.catalog["xiranite_bal_l"]], 6)
+
 
 if __name__ == "__main__":
     unittest.main()
