@@ -129,6 +129,35 @@ class Product:
 
         return "\n".join(render(self, target_rate, "", True))
 
+    def result(self, target_rate: float = 1.0) -> str:
+        ticket_rates: defaultdict[Product, float] = defaultdict(float)
+
+        def collect(product: Product, rate: float) -> None:
+            if product.ticket > 0:
+                ticket_rates[product] += rate
+
+            if product.is_base_resource:
+                return
+            if product.base_rate is None:
+                raise ValueError(f"產品 {product.name} 必須具備產出速率以計算 ticket")
+
+            scale = rate / product.base_rate
+            for dependency, quantity in product.recipe.items():
+                collect(dependency, quantity * scale)
+
+        collect(self, target_rate)
+
+        lines = ["產生 ticket 的產品:"]
+        total_ticket = 0.0
+        for product, rate in sorted(ticket_rates.items(), key=lambda item: item[0].name):
+            ticket_rate = rate * product.ticket
+            total_ticket += ticket_rate
+            lines.append(
+                f"{product.name}: {rate:.2f} /分 × {product.ticket:.2f} = {ticket_rate:.2f} 票/分"
+            )
+        lines.append(f"總 ticket: {total_ticket:.2f} 票/分")
+        return "\n".join(lines)
+
 
 def load_recipes(path: str | Path = DEFAULT_RECIPE_PATH) -> ProductCatalog:
     """從 JSON 載入產品與配方，回傳以產品 ID 索引的 catalog。"""

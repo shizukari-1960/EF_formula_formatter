@@ -1,5 +1,14 @@
 import unittest
 
+from bot.bot import (
+    combination_command_data,
+    ids_command_data,
+    parse_product_rates,
+    product_command_data,
+    solve_command_data,
+    split_text,
+    split_tree_messages,
+)
 from main import (
     Product,
     get_product,
@@ -25,6 +34,82 @@ class RecipeApiTests(unittest.TestCase):
         requirements = resource_requirements("copper", target_rate=30, catalog=self.catalog)
         self.assertEqual(requirements["銅礦"], 30)
         self.assertEqual(requirements["水"], 30)
+
+    def test_product_result_accumulates_nested_ticket_paths(self) -> None:
+        ticket_product = Product("票品", rate=1, ticket=2)
+        left_path = Product("左路徑", rate=1, recipe={ticket_product: 3})
+        right_path = Product("右路徑", rate=1, recipe={ticket_product: 4})
+        combination = Product("組合", rate=1, recipe={left_path: 1, right_path: 1})
+
+        result = combination.result()
+
+        self.assertIn("票品: 7.00 /分", result)
+        self.assertIn("總 ticket: 14.00 票/分", result)
+
+    def test_product_parser_accepts_ids_names_and_combines_duplicates(self) -> None:
+        parsed = parse_product_rates("copper*30 + 銅礦*2 + copper*5", self.catalog)
+
+        self.assertEqual(parsed[self.catalog["copper"]], 35)
+        self.assertEqual(parsed[self.catalog["copper_ore"]], 2)
+
+    def test_product_parser_rejects_invalid_items(self) -> None:
+        for value in ("", "copper", "copper*-1", "copper*nan", "unknown*1"):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    parse_product_rates(value, self.catalog)
+
+    def test_product_command_data_resolves_one_product(self) -> None:
+        product, rate = product_command_data("fr_copper_component*1", self.catalog)
+
+        self.assertIs(product, self.catalog["fr_copper_component"])
+        self.assertEqual(rate, 1)
+        self.assertIn("灼銅組件", product.result(rate))
+
+    def test_combo_command_data_builds_one_high_level_tree(self) -> None:
+        combination, rate = combination_command_data(
+            "fr_copper_component*1+hx*2",
+            self.catalog,
+        )
+
+        tree = combination.tree(rate)
+        result = combination.result(rate)
+        self.assertEqual(combination.name, "配方組合")
+        self.assertIn("灼銅組件", tree)
+        self.assertIn("重息壤", tree)
+        self.assertIn("總 ticket: 124.00 票/分", result)
+
+    def test_solve_command_data_uses_targets_and_supplied_resources(self) -> None:
+        solution, rate = solve_command_data(
+            "fr_copper_component*1",
+            "copper_ore*1000+water*1000+xiranite*1000+xir_gas_natural*1000",
+            self.catalog,
+        )
+
+        self.assertEqual(rate, 1)
+        self.assertIsInstance(solution, Product)
+        self.assertGreater(solution.recipe[self.catalog["fr_copper_component"]], 0)
+        self.assertIn("總 ticket:", solution.result(rate))
+
+    def test_ids_command_data_contains_name_and_id_pairs(self) -> None:
+        ids = ids_command_data(self.catalog)
+
+        self.assertIn("銅: copper", ids)
+        self.assertIn("灼銅組件: fr_copper_component", ids)
+
+    def test_tree_messages_are_code_blocks_within_discord_limit(self) -> None:
+        tree = "\n".join(f"節點 {index}" for index in range(500))
+
+        messages = split_tree_messages(tree)
+
+        self.assertGreater(len(messages), 1)
+        self.assertTrue(all(message.startswith("```\n") for message in messages))
+        self.assertTrue(all(message.endswith("\n```") for message in messages))
+        self.assertTrue(all(len(message) <= 2000 for message in messages))
+
+    def test_text_split_handles_long_single_line(self) -> None:
+        messages = split_text("x" * 4500)
+
+        self.assertEqual([len(message) for message in messages], [2000, 2000, 500])
 
     def test_solver_accepts_ids_and_verification_is_structured(self) -> None:
         targets = {"fr_copper_component": 1}
