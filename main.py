@@ -96,19 +96,19 @@ class Product:
             is_last: bool,
         ) -> list[str]:
             connector = "└ " if is_last else "├ "
-            ticket_text = f" | {rate * product.ticket:.2f} 票/分" if product.ticket > 0 else ""
+            ticket_text = f" | {rate * product.ticket:.4f} 票/分" if product.ticket > 0 else ""
 
             if product.is_base_resource:
                 machine_count = rate / product.base_rate if product.base_rate else 1
                 power = product.machine_power * math.ceil(machine_count)
                 machine_text = f" ---- {machine_count:.2f} {product.machine_name}" if product.machine_name else ""
                 power_text = f" -- {power} Watt" if product.machine_power > 0 else ""
-                line = f"{product.name}: {rate:.2f} /分{machine_text}{power_text}{ticket_text}"
+                line = f"{product.name}: {rate:.4f} /分{machine_text}{power_text}{ticket_text}"
             else:
                 machine_count = rate / product.base_rate
                 power = product.machine_power * math.ceil(machine_count)
                 line = (
-                    f"{product.name} @ {rate:.2f} /分 ---- {machine_count:.2f} "
+                    f"{product.name} @ {rate:.4f} /分 ---- {machine_count:.4f} "
                     f"{product.machine_name} -- {power} Watt{ticket_text}"
                 )
 
@@ -153,9 +153,9 @@ class Product:
             ticket_rate = rate * product.ticket
             total_ticket += ticket_rate
             lines.append(
-                f"{product.name}: {rate:.2f} /分 × {product.ticket:.2f} = {ticket_rate:.2f} 票/分"
+                f"{product.name}: {rate:.4f} /分 × {product.ticket:.4f} = {ticket_rate:.4f} 票/分"
             )
-        lines.append(f"總 ticket: {total_ticket:.2f} 票/分")
+        lines.append(f"總 ticket: {total_ticket:.4f} 票/分")
         return "\n".join(lines)
 
 
